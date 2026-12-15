@@ -857,7 +857,7 @@ mod tests {
         assert!(hit_format_ok(41)); // R32_FLOAT
         assert!(hit_format_ok(54)); // R16_FLOAT
         assert!(!hit_format_ok(2)); // R32G32B32A32_FLOAT
-        assert!(!hit_format_ok(29)); // R8G8B8A8_UNORM
+        assert!(!hit_format_ok(29)); // R8G8B8A8_UNORM_SRGB
         assert!(!hit_format_ok(0)); // DXGI_FORMAT_UNKNOWN
     }
 
@@ -867,6 +867,6 @@ mod tests {
         assert!(specmv_format_ok(34)); // R16G16_FLOAT
         assert!(!specmv_format_ok(2)); // R32G32B32A32_FLOAT
         assert!(!specmv_format_ok(41)); // R32_FLOAT
-        assert!(!specmv_format_ok(29)); // R8G8B8A8_UNORM
+        assert!(!specmv_format_ok(29)); // R8G8B8A8_UNORM_SRGB
     }
 }
