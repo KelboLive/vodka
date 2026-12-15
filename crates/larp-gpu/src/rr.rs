@@ -323,10 +323,15 @@ impl View {
         let block = |at: usize| -> [[f32; 4]; 4] { std::array::from_fn(|r| std::array::from_fn(|c| w(at + r * 4 + c))) };
         let (rotation, inverse) = (block(0), block(32));
         let dot = |a: &[f32; 4], b: &[f32; 4]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // The w-column compares take a small tolerance: a title that rounds 1.0 to
+        // 0.99999994, or leaves a 1e-7 residue, is still an affine camera.
         let rotation_rows = (0..3).all(|i| {
-            (0..3).all(|j| (dot(&rotation[i], &rotation[j]) - f32::from(u8::from(i == j))).abs() < 1e-3) && rotation[i][3] == 0.0
+            (0..3).all(|j| (dot(&rotation[i], &rotation[j]) - f32::from(u8::from(i == j))).abs() < 1e-3) && rotation[i][3].abs() < 1e-6
         });
-        let no_translation = rotation[3] == [0.0, 0.0, 0.0, 1.0] && inverse[3] == [0.0, 0.0, 0.0, 1.0];
+        let no_translation = (0..4).all(|j| {
+            let want = f32::from(u8::from(j == 3));
+            (rotation[3][j] - want).abs() < 1e-6 && (inverse[3][j] - want).abs() < 1e-6
+        });
         let transposed = (0..3).all(|i| (0..3).all(|j| (rotation[i][j] - inverse[j][i]).abs() < 1e-4));
         let scale = [w(16), w(21)].map(|s| if s.is_finite() && s > 0.0 { s } else { 0.0 });
         if !(rotation_rows && no_translation && transposed) {
@@ -353,6 +358,11 @@ pub(crate) fn note_view(words: &[u32]) {
             tracing::info!(forward = ?view.view_to_world[2], position = ?view.position, "Ray Reconstruction: captured camera view");
         }
         *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some((view, crate::queue::presented() + 1));
+    } else {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(words = words.len(), "Ray Reconstruction: camera constants refused; N·V falls back to 0.5 (said once)");
+        }
     }
 }
 
@@ -744,5 +754,71 @@ mod tests {
         for (actual, expected) in transformed.iter().zip([0.0f32, 0.0, 0.0, 1.0]) {
             assert!((actual - expected).abs() < 1e-5, "got {transformed:?}");
         }
+    }
+
+    /// The 90-deg yaw camera above as 51 constants: `view_to_world` rows at 0, its
+    /// transpose at 32, unit scale, position `[1, 2, 3]`. Tests mutate single words
+    /// to probe how `of_constants` treats rounding and bad layouts.
+    fn camera_words() -> Vec<u32> {
+        let r = [
+            [0.0f32, -1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let inv = [
+            [0.0f32, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let mut words = vec![0u32; 51];
+        for row in 0..4 {
+            for col in 0..4 {
+                words[row * 4 + col] = r[row][col].to_bits();
+                words[32 + row * 4 + col] = inv[row][col].to_bits();
+            }
+        }
+        words[16] = 1.0f32.to_bits();
+        words[21] = 1.0f32.to_bits();
+        words[48] = 1.0f32.to_bits();
+        words[49] = 2.0f32.to_bits();
+        words[50] = 3.0f32.to_bits();
+        words
+    }
+
+    #[test]
+    fn float_rounded_camera_constants_are_accepted() {
+        let mut words = camera_words();
+        words[3] = 1e-7f32.to_bits(); // a residue in the w column, under the tolerance
+        words[15] = 0.99999994f32.to_bits(); // 1.0 rounded down in f32, still within 1e-6
+        assert!(View::of_constants(&words).is_some());
+    }
+
+    #[test]
+    fn negative_zero_w_column_is_accepted() {
+        let mut words = camera_words();
+        words[3] = (-0.0f32).to_bits();
+        assert!(View::of_constants(&words).is_some());
+    }
+
+    #[test]
+    fn wrong_layout_camera_constants_are_refused() {
+        let mut words = camera_words();
+        words[3] = 5.0f32.to_bits(); // a real translation in the w column, not rounding
+        assert!(View::of_constants(&words).is_none());
+    }
+
+    #[test]
+    fn non_finite_position_is_refused() {
+        let mut words = camera_words();
+        words[48] = f32::NAN.to_bits();
+        assert!(View::of_constants(&words).is_none());
+    }
+
+    #[test]
+    fn short_camera_constants_are_refused() {
+        let words = camera_words();
+        assert!(View::of_constants(&words[..50]).is_none());
     }
 }
