@@ -271,7 +271,7 @@ impl Map {
 
     fn plain_normals_refused(&self, format: u32) -> Option<String> {
         (self.normals_kind == Normals::Plain && !matches!(format, 2 | 6 | 10))
-            .then(|| format!("format {format} is not RGB16F, RGBA16F or RGBA32F"))
+            .then(|| format!("format {format} is not RGB32F, RGBA16F or RGBA32F"))
     }
 }
 
