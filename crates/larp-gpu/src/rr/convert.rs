@@ -125,7 +125,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((flags & 1u) != 0u) {
         uint2 hit_size;
         hit_in.GetDimensions(hit_size.x, hit_size.y);
-        hit_out[id.xy] = hit_in[min(id.xy * hit_size / uint2(width, height), hit_size - 1)];
+        // Bilinear upsample of the half-res hit distance: nearest-neighbour left
+        // stair-steps the denoiser reads as reflection ghosting. The four texels
+        // are fetched by hand (no sampler), so the root signature is unchanged.
+        // Hit distance is not smooth across geometry edges, so this can bleed it
+        // there; A/B against nearest-neighbour.
+        float2 texel = (float2(id.xy) + 0.5) * float2(hit_size) / float2(width, height) - 0.5;
+        texel = clamp(texel, float2(0.0, 0.0), float2(hit_size) - 1.0);
+        float2 base_f = floor(texel);
+        float2 frac = texel - base_f;
+        int2 base = int2(base_f);
+        int2 next = min(base + 1, int2(hit_size) - 1);
+        float top = lerp(hit_in[base], hit_in[int2(next.x, base.y)], frac.x);
+        float bottom = lerp(hit_in[int2(base.x, next.y)], hit_in[next], frac.x);
+        hit_out[id.xy] = lerp(top, bottom, frac.y);
     }
     if ((flags & 2u) != 0u) {
         float3 c = color_in[id.xy].rgb;
