@@ -591,6 +591,10 @@ pub(crate) fn gather(
         if let Some(why) = map.plain_normals_refused(convert::view_format(&inputs[1]).0 as u32) {
             return fallback(&format!("normals: {why}"));
         }
+        // Known divergence: the converted path keeps specular motion vectors only in
+        // the RG-float formats (16 = R32G32_FLOAT, 34 = R16G16_FLOAT), while the
+        // non-converted path accepts a specular-motion slot in any format. The
+        // difference is intentional and left unchanged; recorded here for readers.
         let specular_mv = map
             .specular_motion
             .and_then(|slot| slot_tex(slot, "specular motion vectors").ok())
@@ -640,6 +644,7 @@ pub(crate) fn gather(
             Err(why) => return fallback(&why),
         },
     };
+    // Accepts any format here; the converted path above restricts to RG-float (16 | 34).
     let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok());
     let had_hit = hit_tex.is_some();
     let hit = hit_tex.filter(|t| {
