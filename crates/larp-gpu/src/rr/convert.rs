@@ -131,7 +131,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 c = color_in[id.xy].rgb;
         float3 safe = all(isfinite(c)) ? max(c, 0.0) : float3(0.0, 0.0, 0.0);
         float luma = dot(safe, float3(0.2126, 0.7152, 0.0722));
-        reactive_out[id.xy] = saturate((luma - 4.0) / 12.0) * 0.85;
+        // The mask biases the denoiser toward the current frame: bright pixels ramp
+        // up to 0.85 (reactive, so noisy history is not smeared); dark pixels used
+        // to fall to 0, fully pinned to history. Keep a small floor so dark regions
+        // retain a little current bias. Luminance heuristic, not motion-aware; A/B it.
+        float ramp = saturate((luma - 4.0) / 12.0);
+        reactive_out[id.xy] = max(ramp, 0.12) * 0.85;
     }
     float4 normal_texel = normals_in[id.xy];
     float3 albedo = albedo_in[id.xy].rgb;
