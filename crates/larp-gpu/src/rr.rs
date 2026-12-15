@@ -383,6 +383,10 @@ fn view(fresh: &std::ops::RangeInclusive<u64>) -> Option<View> {
     }
     let (mut v, frame) = (*VIEW.lock().unwrap_or_else(|e| e.into_inner()))?;
     if !fresh.contains(&frame) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(frame, "Ray Reconstruction: camera view ignored as stale; not passed to this frame (said once)");
+        }
         return None;
     }
     if translation_off() {
@@ -540,6 +544,12 @@ pub(crate) fn gather(
         {
             hit_tex = Some(tex);
         }
+        if hit_tex.is_none() && noted.is_some() {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!("Ray Reconstruction: specular hit distance not taken (stale frame, unreadable, or not R32/R16 float); hit output absent (said once)");
+            }
+        }
     }
     let mut slot_tex = |slot: usize, name: &str| -> Result<ID3D12Resource, String> {
         let &addr = bound.slots.get(slot).ok_or_else(|| format!("{name}: slot {slot} missing"))?;
@@ -585,6 +595,12 @@ pub(crate) fn gather(
             .specular_motion
             .and_then(|slot| slot_tex(slot, "specular motion vectors").ok())
             .filter(|t| matches!(unsafe { t.GetDesc() }.Format.0, 16 | 34));
+        if map.specular_motion.is_some() && specular_mv.is_none() {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!("Ray Reconstruction: specular motion vectors not taken (slot unreadable, or format is not R32G32/R16G16 float); none passed to RR (said once)");
+            }
+        }
         let made = match convert::record(list, render, convert::Kinds::of(map), &inputs, hit_tex.as_ref(), color, view) {
             Ok(m) => m,
             Err(why) => return fallback(&why),
@@ -625,11 +641,18 @@ pub(crate) fn gather(
         },
     };
     let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok());
+    let had_hit = hit_tex.is_some();
     let hit = hit_tex.filter(|t| {
         // SAFETY: live texture.
         let desc = unsafe { t.GetDesc() };
         desc.Width >= u64::from(render[0]) && desc.Height >= render[1]
     });
+    if hit.is_none() && had_hit {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!("Ray Reconstruction: specular hit distance dropped; smaller than the render size (said once)");
+        }
+    }
     Some(Guides {
         albedo,
         specular,
