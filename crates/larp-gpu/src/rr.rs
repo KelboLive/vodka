@@ -12,9 +12,15 @@ pub(crate) mod gbuffer;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 
+use smallvec::SmallVec;
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
 use crate::host::HostList;
+
+/// The title textures one frame's guides pin, kept alive for the run. Six is
+/// the most a frame can pin: the four G-buffer inputs, the hit distance and
+/// the specular motion vectors; past it the inline array spills to the heap.
+type PinnedTextures = SmallVec<[crate::resource::Held; 6]>;
 
 pub const BUILT_IN: &str = "pass:29/28/28/28/34/28,albedo:0,specular:2f0sq,normals:1oct24,roughness:1gloss";
 
@@ -452,7 +458,7 @@ pub(crate) struct Guides {
     pub packed: bool,
     pub converted: bool,
     pub view: Option<View>,
-    _held: Vec<crate::resource::Held>,
+    _held: PinnedTextures,
 }
 
 fn fallback(why: &str) -> Option<Guides> {
@@ -474,7 +480,7 @@ fn prepared_texture(
     list: &HostList,
     resource: usize,
     name: &str,
-    held: &mut Vec<crate::resource::Held>,
+    held: &mut PinnedTextures,
     least: [u32; 2],
 ) -> Result<ID3D12Resource, String> {
     let Some(pinned) = crate::resource::held_texture(resource) else {
@@ -527,7 +533,7 @@ pub(crate) fn gather(
     if !fresh.contains(&bound.frame) {
         return fallback(&format!("G-buffer {} not bound in the last {limit} frames", gbuffer::pass_key(&map.pass)));
     }
-    let mut held = Vec::new();
+    let mut held: PinnedTextures = SmallVec::new();
     let mut hit_tex = None;
     if !hit_off() {
         let noted = *HIT.lock().unwrap_or_else(|e| e.into_inner());
@@ -545,7 +551,7 @@ pub(crate) fn gather(
     };
     let view = view(&fresh);
     if map.converts() {
-        let mut cache: Vec<(usize, ID3D12Resource)> = Vec::new();
+        let mut cache: SmallVec<[(usize, ID3D12Resource); 4]> = SmallVec::new();
         let mut get_slot = |slot: usize, name: &str| -> Result<ID3D12Resource, String> {
             if let Some((_, t)) = cache.iter().find(|(s, _)| *s == slot) {
                 return Ok(t.clone());
