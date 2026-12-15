@@ -297,7 +297,9 @@ fn srgb(format: u32) -> bool {
 }
 
 pub(crate) fn typeless(format: u32) -> bool {
-    matches!(format, 1 | 5 | 9 | 15 | 19 | 23 | 27 | 33 | 39 | 48 | 53 | 60 | 70 | 73 | 76 | 79 | 82 | 83 | 90 | 92 | 94 | 97)
+    // 83 (BC5_UNORM) is typed; its typeless twin is 82. The depth/stencil
+    // typeless formats (21, 44, 46) never back a G-buffer colour slot.
+    matches!(format, 1 | 5 | 9 | 15 | 19 | 23 | 27 | 33 | 39 | 48 | 53 | 60 | 70 | 73 | 76 | 79 | 82 | 90 | 92 | 94 | 97)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -654,6 +656,24 @@ mod tests {
         }
         assert_eq!(guide_age_limit(" 2 "), 2);
         assert_eq!(guide_age_limit("0"), 1);
+    }
+
+    #[test]
+    fn typeless_separates_typeless_from_typed_formats() {
+        // BC5 family: 82 is the typeless head, 83 (BC5_UNORM) is typed.
+        assert!(typeless(82));
+        assert!(!typeless(83));
+        // Genuine typeless colour formats.
+        assert!(typeless(9)); // R16G16B16A16_TYPELESS
+        assert!(typeless(33)); // R16G16_TYPELESS
+        assert!(typeless(53)); // R16_TYPELESS
+        assert!(typeless(90)); // B8G8R8A8_TYPELESS
+        // Typed formats are not typeless.
+        assert!(!typeless(2)); // R32G32B32A32_FLOAT
+        assert!(!typeless(6)); // R32G32B32_FLOAT
+        assert!(!typeless(10)); // R16G16B16A16_FLOAT
+        assert!(!typeless(41)); // R32_FLOAT
+        assert!(!typeless(54)); // R16_FLOAT
     }
 
     #[test]
