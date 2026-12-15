@@ -306,6 +306,16 @@ pub(crate) fn typeless(format: u32) -> bool {
     matches!(format, 1 | 5 | 9 | 15 | 19 | 23 | 27 | 33 | 39 | 48 | 53 | 60 | 70 | 73 | 76 | 79 | 82 | 83 | 90 | 92 | 94 | 97)
 }
 
+/// The hit distance is a scalar float: R32_FLOAT (41) or R16_FLOAT (54).
+fn hit_format_ok(format: u32) -> bool {
+    matches!(format, 41 | 54)
+}
+
+/// Specular motion vectors are an RG float: R32G32_FLOAT (16) or R16G16_FLOAT (34).
+fn specmv_format_ok(format: u32) -> bool {
+    matches!(format, 16 | 34)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct View {
     pub world_to_view: [[f32; 4]; 4],
@@ -550,9 +560,17 @@ pub(crate) fn gather(
         if let Some((res, frame)) = noted
             && fresh.contains(&frame)
             && let Ok(tex) = prepared_texture(list, res, "specular hit distance", &mut held, [1, 1])
-            && matches!(unsafe { tex.GetDesc() }.Format.0 as u32, 41 | 54)
         {
-            hit_tex = Some(tex);
+            // SAFETY: live D3D12 resource.
+            let format = unsafe { tex.GetDesc() }.Format.0 as u32;
+            if hit_format_ok(format) {
+                hit_tex = Some(tex);
+            } else {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Relaxed) {
+                    tracing::warn!(format, "Ray Reconstruction: hit distance is not a scalar float; skipping it (said once)");
+                }
+            }
         }
     }
     let mut slot_tex = |slot: usize, name: &str| -> Result<ID3D12Resource, String> {
@@ -598,7 +616,19 @@ pub(crate) fn gather(
         let specular_mv = map
             .specular_motion
             .and_then(|slot| slot_tex(slot, "specular motion vectors").ok())
-            .filter(|t| matches!(unsafe { t.GetDesc() }.Format.0, 16 | 34));
+            .filter(|t| {
+                // SAFETY: live D3D12 resource.
+                let format = unsafe { t.GetDesc() }.Format.0 as u32;
+                if specmv_format_ok(format) {
+                    true
+                } else {
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !SAID.swap(true, Relaxed) {
+                        tracing::warn!(format, "Ray Reconstruction: specular motion vectors are not an RG float; skipping them (said once)");
+                    }
+                    false
+                }
+            });
         let made = match convert::record(list, render, convert::Kinds::of(map), &inputs, hit_tex.as_ref(), color, view) {
             Ok(m) => m,
             Err(why) => return fallback(&why),
@@ -820,5 +850,23 @@ mod tests {
     fn short_camera_constants_are_refused() {
         let words = camera_words();
         assert!(View::of_constants(&words[..50]).is_none());
+    }
+
+    #[test]
+    fn hit_format_gate_accepts_only_scalar_float() {
+        assert!(hit_format_ok(41)); // R32_FLOAT
+        assert!(hit_format_ok(54)); // R16_FLOAT
+        assert!(!hit_format_ok(2)); // R32G32B32A32_FLOAT
+        assert!(!hit_format_ok(29)); // R8G8B8A8_UNORM
+        assert!(!hit_format_ok(0)); // DXGI_FORMAT_UNKNOWN
+    }
+
+    #[test]
+    fn specmv_format_gate_accepts_only_rg_float() {
+        assert!(specmv_format_ok(16)); // R32G32_FLOAT
+        assert!(specmv_format_ok(34)); // R16G16_FLOAT
+        assert!(!specmv_format_ok(2)); // R32G32B32A32_FLOAT
+        assert!(!specmv_format_ok(41)); // R32_FLOAT
+        assert!(!specmv_format_ok(29)); // R8G8B8A8_UNORM
     }
 }
