@@ -157,7 +157,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (!any(normal_texel.rgb) && !any(albedo) && !any(specular)) {
         albedo_out[id.xy] = float4(UNWRITTEN, UNWRITTEN, UNWRITTEN, 1.0);
         specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
-        normals_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        // A zero-length normal is degenerate; the denoiser may read it as
+        // inconsistent geometry. Emit a valid unit normal (0,0,1) instead,
+        // matching the degenerate fallback below. Normal space is undocumented,
+        // so this is a well-formed normal, not necessarily "up"; A/B vs zero.
+        normals_out[id.xy] = float4(0.0, 0.0, 1.0, 0.0);
         return;
     }
 #if OCT24
