@@ -237,6 +237,9 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: [['default', 'Default (on)'], ['auto', 'Auto'], ['0', 'Off']],
   },
   {
+    // "Synchronous" -> CompactionMode::UnderPressure: under memory pressure,
+    // placement runs inline on the frame submission thread (not the background
+    // worker) under a tight per-frame budget. Pressure-gated, not unconditional.
     key: 'compactTextures',
     label: 'Texture Memory Compaction (Experimental)',
     description: 'Reclaims fragmented texture memory so streaming stays smooth. Synchronous places textures on the frame thread. Turn off if texture uploads stutter.',
